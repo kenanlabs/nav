@@ -1,6 +1,7 @@
 "use server"
 
 import { prisma } from "@/lib/prisma"
+import { revalidatePublicPages } from "@/lib/revalidate"
 import { revalidatePath } from "next/cache"
 import { getAdminSession } from "@/lib/api-auth"
 import { recordAuditLog } from "@/lib/audit-log"
@@ -76,8 +77,7 @@ export async function setPluginEnabled(id: string, enabled: boolean) {
       await prisma.plugin.update({ where: { id }, data: { enabled } })
     }
 
-    revalidatePath("/", "layout")
-    revalidatePath("/about")
+    revalidatePublicPages()
     revalidatePath("/admin/plugins")
     await auditPluginAction(
       "UPDATE",
@@ -149,7 +149,7 @@ export async function updatePluginConfig(
     }
 
     revalidatePath("/admin/plugins")
-    revalidatePath("/", "layout")
+    revalidatePublicPages()
     await auditPluginAction("UPDATE", id, `更新插件 ${id} 的配置`)
     return { success: true }
   } catch (error) {
@@ -185,7 +185,7 @@ export async function uploadPluginManifest(raw: string) {
     })
 
     revalidatePath("/admin/plugins")
-    revalidatePath("/", "layout")
+    revalidatePublicPages()
     await auditPluginAction(
       "CREATE",
       result.manifest.id,
@@ -212,7 +212,7 @@ export async function deleteUploadedPlugin(id: string) {
   }
 
   revalidatePath("/admin/plugins")
-  revalidatePath("/", "layout")
+  revalidatePublicPages()
   await auditPluginAction("DELETE", id, `删除插件 ${id}`)
   return { success: true }
 }

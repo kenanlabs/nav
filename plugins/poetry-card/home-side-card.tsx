@@ -1,10 +1,15 @@
 "use client"
 
 import { useState } from "react"
+import dynamic from "next/dynamic"
 import { useHomeSideVisible, useBuiltinPluginEnabled } from "@/lib/plugins/client"
 import { cn } from "@/lib/utils"
-import { JinrishiciCard } from "./jinrishici-card"
 import { PLUGIN_ID } from "./constants"
+
+const JinrishiciCard = dynamic(
+  () => import("./jinrishici-card").then((m) => m.JinrishiciCard),
+  { ssr: false }
+)
 
 // 今日诗词卡片：首页右上角固定展示。
 // 站长级开关走插件启停（useBuiltinPluginEnabled），

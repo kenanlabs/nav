@@ -2,7 +2,7 @@ import { lookup as dnsLookup } from "node:dns/promises"
 import { normalizeHost } from "./workspace"
 
 // 工作区域名反向探测：以访客身份访问绑定的域名，读取页面上的
-// <meta name="workspace"> 标记（见 app/layout.tsx 的 WorkspaceMarker），
+// <meta name="workspace"> 标记（见 components/public/public-shell.tsx），
 // 与域名绑定的工作区 slug 比对，一次请求覆盖 DNS / 反代透传 / 发布状态全链路。
 //
 // 安全约束（防 SSRF）：仅允许 http(s)、拒绝内网/保留地址字面量、

@@ -1,25 +1,15 @@
-import type { Metadata } from "next"
 import { notFound } from "next/navigation"
 import { getTranslations } from "next-intl/server"
 import { SearchableLayout } from "@/components/layout/searchable-layout"
 import { MarkdownContent } from "@/components/markdown-content"
-import { getAllCategories, getAboutPage, getSites } from "@/lib/actions"
+import { getAllCategoriesForWorkspace, getAboutPageForWorkspace } from "@/lib/public-data"
+import type { WorkspaceItem } from "@/lib/prisma"
 
-// 语言解析依赖请求级 Cookie（i18n/request.ts），页面按请求动态渲染；
-// 后台更新内容时由 revalidatePath("/about") 触发立即重新渲染
-
-export async function generateMetadata(): Promise<Metadata> {
-  const [about, t] = await Promise.all([getAboutPage(), getTranslations("about")])
-  return {
-    title: `${t("title")} - ${about.siteName}`,
-  }
-}
-
-export default async function AboutPage() {
-  const [about, { data: allCategories }, { data: allSites }, t] = await Promise.all([
-    getAboutPage(),
-    getAllCategories(),
-    getSites(),
+// About 页正文（静态层与租户层共用）
+export async function AboutView({ workspace }: { workspace: WorkspaceItem }) {
+  const [about, { data: allCategories }, t] = await Promise.all([
+    getAboutPageForWorkspace(workspace),
+    getAllCategoriesForWorkspace(workspace.id),
     getTranslations("about"),
   ])
 
@@ -28,14 +18,11 @@ export default async function AboutPage() {
     notFound()
   }
 
-  // 将所有网站扁平化，用于客户端搜索（与首页/分类页保持一致）
-  const flatSites = allSites?.filter(site => site.isPublished) || []
-
   return (
     <SearchableLayout
       allCategories={allCategories || []}
-      flatSites={flatSites}
       siteName={about.siteName}
+      searchIndexUrl="/api/sites"
     >
       <div className="mx-auto max-w-3xl">
         <div className="mb-6">

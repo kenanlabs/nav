@@ -14,6 +14,8 @@ services:
       POSTGRES_URL: ${POSTGRES_URL:-postgresql://${POSTGRES_USER:-nav}:${POSTGRES_PASSWORD:-nav}@postgresql:5432/${POSTGRES_DB:-nav}}
       # SQLite 数据文件（挂载 nav-data 卷持久化）
       SQLITE_PATH: /app/data/nav.db
+      # 图标雪碧图目录：留空时 SQLite 模式默认用数据库同目录下的 icons/；PostgreSQL 模式需显式指定可写目录
+      ICON_SPRITE_DIR: ${ICON_SPRITE_DIR:-}
       # 会话签名密钥，未设置时回退 NEXTAUTH_SECRET
       SESSION_SECRET: ${SESSION_SECRET:-${NEXTAUTH_SECRET}}
       NEXTAUTH_SECRET: ${NEXTAUTH_SECRET}

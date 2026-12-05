@@ -53,6 +53,23 @@ const DEFAULT_POETRY: PoetryData = {
   }
 }
 
+// 霞鹜文楷仅供诗词卡片使用：卡片挂载时才异步加载字体样式，首屏渲染不依赖第三方 CDN
+// 只取常规体单文件：style.css 会连带 6 份字族 CSS（粗体/细体/等宽），诗词卡用不到
+const WENKAI_FONT_URL = "https://cdn.jsdelivr.net/npm/lxgw-wenkai-webfont@1.1.0/lxgwwenkai-regular.css"
+
+function loadWenkaiFont() {
+  if (document.querySelector("link[data-wenkai-font]")) return
+  const link = document.createElement("link")
+  link.rel = "preload"
+  link.as = "style"
+  link.href = WENKAI_FONT_URL
+  link.dataset.wenkaiFont = ""
+  link.addEventListener("load", () => {
+    link.rel = "stylesheet"
+  })
+  document.head.appendChild(link)
+}
+
 // 模块级缓存：避免重复调用 API
 let poetryCache: PoetryData | null = null
 let isLoading = false
@@ -64,6 +81,7 @@ export function JinrishiciCard({ onClose }: JinrishiciCardProps) {
 
   useEffect(() => {
     let isMounted = true
+    loadWenkaiFont()
 
     // 如果已经有缓存，直接使用
     if (poetryCache) {

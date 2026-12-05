@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
+import { revalidatePublicPages } from "@/lib/revalidate"
 import { revalidatePath } from "next/cache"
 import {
   getExtensionMeta,
@@ -67,7 +68,7 @@ export async function POST(request: NextRequest) {
       NextResponse.json({ success: false, error: result.error }, { status })
     )
   }
-  revalidatePath("/")
+  revalidatePublicPages()
   revalidatePath("/admin/sites")
   return withCors(
     NextResponse.json({ success: true, data: { siteId: result.siteId } })

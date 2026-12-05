@@ -1,28 +1,29 @@
 import { cookies } from "next/headers"
 import { getRequestConfig } from "next-intl/server"
 import { getConfiguredDefaultLanguage } from "@/lib/settings"
-import { LOCALE_COOKIE, defaultLocale, isLocale } from "@/lib/i18n"
+import { LOCALE_COOKIE, defaultLocale, isLocale, type Locale } from "@/lib/i18n"
 
-// 语言解析链：语言偏好 Cookie > 管理员配置的全局默认语言 > 兜底语言 zh。
-// 使用 lib/settings 的只读投影：此配置每请求执行，绝不能触发写副作用
-// （旧的 getSystemSettings 通道会在表空时创建默认记录，并发冷启动撞唯一约束）
-export default getRequestConfig(async () => {
-  const requested = (await cookies()).get(LOCALE_COOKIE)?.value
-
-  let locale = defaultLocale
-
-  if (isLocale(requested)) {
-    locale = requested
+// 语言来源分两种上下文：
+// 页面渲染由 [locale] 路由段提供（各 layout/page 先调用 setRequestLocale，可静态渲染）；
+// Server Action、Route Handler 等没有该路由段的上下文回退到语言 Cookie，再回退到系统默认语言
+export default getRequestConfig(async ({ requestLocale }) => {
+  let resolved: Locale = defaultLocale
+  const fromRoute = await requestLocale
+  if (isLocale(fromRoute)) {
+    resolved = fromRoute
   } else {
-    // Cookie 缺失或非法时，读取系统设置中的全局默认语言（DB 异常时保持兜底 zh）
-    const configured = await getConfiguredDefaultLanguage()
-    if (isLocale(configured)) {
-      locale = configured
+    // 使用 lib/settings 的只读投影：可能被非渲染上下文调用，绝不能触发写副作用
+    const requested = (await cookies()).get(LOCALE_COOKIE)?.value
+    if (isLocale(requested)) {
+      resolved = requested
+    } else {
+      const configured = await getConfiguredDefaultLanguage()
+      if (isLocale(configured)) resolved = configured
     }
   }
 
   return {
-    locale,
-    messages: (await import(`../messages/${locale}.json`)).default,
+    locale: resolved,
+    messages: (await import(`../messages/${resolved}.json`)).default,
   }
 })

@@ -1,9 +1,7 @@
 "use client"
 
-import { useState, useMemo, useEffect } from "react"
-import { useForm } from "react-hook-form"
-import { zodResolver } from "@hookform/resolvers/zod"
-import * as z from "zod"
+import { useState, useEffect } from "react"
+import dynamic from "next/dynamic"
 import { useTranslations } from "next-intl"
 import {
   Dialog,
@@ -14,80 +12,54 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog"
 import {
-  Form,
-  FormControl,
-  FormDescription,
-  FormField,
-  FormItem,
-  FormLabel,
-  FormMessage,
-} from "@/components/ui/form"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
-import {
   Tooltip,
   TooltipContent,
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
-import { Input } from "@/components/ui/input"
-import { Textarea } from "@/components/ui/textarea"
 import { Button } from "@/components/ui/button"
 import { Loader2 } from "lucide-react"
-import { toast } from "sonner"
-import { submitSite, getSubmissionCategories } from "./actions"
-import type { SubmitSiteErrorCode } from "./constants"
 
-interface SubmissionCategory {
-  id: string
+const loadSubmissionForm = () => import("./submission-form")
+
+const SubmissionForm = dynamic(
+  () => loadSubmissionForm().then((m) => m.SubmissionForm),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="flex justify-center py-8">
+        <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+      </div>
+    ),
+  }
+)
+
+interface SubmissionInitialValues {
   name: string
-  slug: string
+  url: string
+  description: string
 }
 
 // site-submission 插件的前台 header 注入：收录按钮 + 投稿弹窗。
 // 分类列表在弹窗打开时按需拉取（当前工作区），组件自治、核心零 props 依赖
 export function SiteSubmissionHeaderSlot() {
   const [open, setOpen] = useState(false)
-  const [isSubmitting, setIsSubmitting] = useState(false)
-  const [categories, setCategories] = useState<SubmissionCategory[]>([])
+  const [initialValues, setInitialValues] = useState<SubmissionInitialValues | undefined>()
   const t = useTranslations("plugins.siteSubmission")
 
-  // 校验消息跟随当前语言，schema 在组件内按语言重建
-  const formSchema = useMemo(
-    () =>
-      z.object({
-        name: z.string().min(1, t("nameRequired")).max(50, t("nameMax")),
-        url: z.string().min(1, t("urlRequired")).url(t("urlInvalid")),
-        description: z
-          .string()
-          .min(1, t("descRequired"))
-          .max(200, t("descMax")),
-        categoryId: z.string().min(1, t("categoryRequired")),
-        submitterContact: z
-          .string()
-          .max(100, t("contactMax"))
-          .optional(),
-      }),
-    [t]
-  )
-
-  type FormValues = z.infer<typeof formSchema>
-
-  const form = useForm<FormValues>({
-    resolver: zodResolver(formSchema),
-    defaultValues: {
-      name: "",
-      url: "",
-      description: "",
-      categoryId: "",
-      submitterContact: "",
-    },
-  })
+  // 表单 chunk 在浏览器空闲时预取：首屏不加载，用户点开弹窗时通常已就绪
+  useEffect(() => {
+    if (typeof window.requestIdleCallback === "function") {
+      const handle = window.requestIdleCallback(() => {
+        void loadSubmissionForm()
+      })
+      return () => window.cancelIdleCallback(handle)
+    }
+    const handle = window.setTimeout(() => {
+      void loadSubmissionForm()
+    }, 300)
+    return () => window.clearTimeout(handle)
+  }, [])
 
   // 浏览器扩展深链：?__ext_submit=1&ext_url=&ext_title=&ext_desc=
   // 预填投稿弹窗并自动展开，随后清理地址栏避免刷新重复触发
@@ -102,17 +74,12 @@ export function SiteSubmissionHeaderSlot() {
     } catch {
       return
     }
-    setOpen(true)
-    form.reset({
+    setInitialValues({
       name: (params.get("ext_title") || "").slice(0, 50),
       url: extUrl,
       description: (params.get("ext_desc") || "").slice(0, 200),
-      categoryId: "",
-      submitterContact: "",
     })
-    if (categories.length === 0) {
-      getSubmissionCategories().then(setCategories)
-    }
+    setOpen(true)
     for (const key of ["__ext_submit", "ext_url", "ext_title", "ext_desc"]) {
       params.delete(key)
     }
@@ -125,41 +92,14 @@ export function SiteSubmissionHeaderSlot() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  async function handleOpenChange(nextOpen: boolean) {
+  function handleOpenChange(nextOpen: boolean) {
     setOpen(nextOpen)
-    if (nextOpen && categories.length === 0) {
-      setCategories(await getSubmissionCategories())
+    if (!nextOpen) {
+      setInitialValues(undefined)
     }
   }
 
-  function resolveError(code: SubmitSiteErrorCode, maxPerDay?: number): string {
-    if (code === "RATE_LIMITED") {
-      return t(`errors.${code}`, { count: maxPerDay ?? 3 })
-    }
-    return t(`errors.${code}`)
-  }
-
-  async function onSubmit(values: FormValues) {
-    setIsSubmitting(true)
-    try {
-      const result = await submitSite({
-        ...values,
-      })
-
-      if (result.success) {
-        toast.success(t("success"))
-        form.reset()
-        setOpen(false)
-      } else {
-        toast.error(resolveError(result.code, "maxPerDay" in result ? result.maxPerDay : undefined))
-      }
-      // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    } catch (error) {
-      toast.error(t("retry"))
-    } finally {
-      setIsSubmitting(false)
-    }
-  }
+  const closeDialog = () => handleOpenChange(false)
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
@@ -200,116 +140,11 @@ export function SiteSubmissionHeaderSlot() {
             {t("description")}
           </DialogDescription>
         </DialogHeader>
-        <Form {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4 animate-fade-in">
-            <FormField
-              control={form.control}
-              name="name"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>{t("nameLabel")}</FormLabel>
-                  <FormControl>
-                    <Input placeholder={t("namePlaceholder")} {...field} />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-
-            <FormField
-              control={form.control}
-              name="url"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>{t("urlLabel")}</FormLabel>
-                  <FormControl>
-                    <Input placeholder="https://github.com" {...field} />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-
-            <FormField
-              control={form.control}
-              name="description"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>{t("descLabel")}</FormLabel>
-                  <FormControl>
-                    <Textarea
-                      placeholder={t("descPlaceholder")}
-                      className="resize-none"
-                      rows={3}
-                      {...field}
-                    />
-                  </FormControl>
-                  <FormDescription className="text-xs">
-                    {t("charCount", { count: field.value.length })}
-                  </FormDescription>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-
-            <FormField
-              control={form.control}
-              name="categoryId"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>{t("categoryLabel")}</FormLabel>
-                  <Select onValueChange={field.onChange} defaultValue={field.value}>
-                    <FormControl>
-                      <SelectTrigger>
-                        <SelectValue placeholder={t("categoryPlaceholder")} />
-                      </SelectTrigger>
-                    </FormControl>
-                    <SelectContent>
-                      {categories.map((category) => (
-                        <SelectItem key={category.id} value={category.id}>
-                          {category.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-
-            <FormField
-              control={form.control}
-              name="submitterContact"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>{t("contactLabel")}</FormLabel>
-                  <FormControl>
-                    <Input placeholder={t("contactPlaceholder")} {...field} />
-                  </FormControl>
-                  <FormDescription className="text-xs">
-                    {t("contactHint")}
-                  </FormDescription>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-
-            <div className="flex justify-end gap-2 pt-4">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setOpen(false)}
-                disabled={isSubmitting}
-              >
-                {t("cancel")}
-              </Button>
-              <Button type="submit" disabled={isSubmitting} className="transition-all duration-200 active:scale-[0.97]">
-                {isSubmitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                {t("submit")}
-              </Button>
-            </div>
-          </form>
-        </Form>
+        <SubmissionForm
+          initialValues={initialValues}
+          onCancel={closeDialog}
+          onSubmitted={closeDialog}
+        />
       </DialogContent>
     </Dialog>
   )

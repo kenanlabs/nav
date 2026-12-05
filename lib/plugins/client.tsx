@@ -1,6 +1,12 @@
 "use client"
 
-import { createContext, useContext, useEffect, useState } from "react"
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useState,
+  useSyncExternalStore,
+} from "react"
 import dynamic from "next/dynamic"
 import { fetchPublicSettings } from "@/lib/client-settings"
 import { pluginRegistry } from "./registry"
@@ -25,6 +31,52 @@ import type { ClientPluginView, ManifestSlot } from "./types"
 
 const ClientPluginsContext = createContext<ClientPluginView | null>(null)
 
+const EMPTY_PLUGINS: ClientPluginView = { builtinEnabledIds: [], uploaded: [] }
+
+let fetchedPlugins: ClientPluginView | null = null
+let pendingRefresh: Promise<void> | null = null
+let focusRefreshInstalled = false
+const listeners = new Set<() => void>()
+
+function emitChange() {
+  for (const listener of listeners) listener()
+}
+
+async function loadPlugins() {
+  const settings = await fetchPublicSettings()
+  if (settings.plugins) {
+    fetchedPlugins = settings.plugins
+    emitChange()
+  }
+}
+
+function refreshPlugins(): Promise<void> {
+  if (!pendingRefresh) {
+    pendingRefresh = loadPlugins().finally(() => {
+      pendingRefresh = null
+    })
+  }
+  return pendingRefresh
+}
+
+function handleWindowFocus() {
+  void refreshPlugins()
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener)
+  if (!focusRefreshInstalled) {
+    focusRefreshInstalled = true
+    window.addEventListener("focus", handleWindowFocus)
+  }
+  return () => {
+    listeners.delete(listener)
+  }
+}
+
+const getSnapshot = () => fetchedPlugins
+const getServerSnapshot = (): ClientPluginView | null => null
+
 // 服务端直出的插件初始状态：避免首帧按禁用布局、接口返回后再改变内容区宽度
 export function ClientPluginsProvider({
   initialPlugins,
@@ -33,6 +85,13 @@ export function ClientPluginsProvider({
   initialPlugins: ClientPluginView
   children: React.ReactNode
 }) {
+  useEffect(() => {
+    if (fetchedPlugins !== null) {
+      fetchedPlugins = null
+      emitChange()
+    }
+  }, [initialPlugins])
+
   return (
     <ClientPluginsContext.Provider value={initialPlugins}>
       {children}
@@ -42,29 +101,16 @@ export function ClientPluginsProvider({
 
 function useClientPlugins(): ClientPluginView {
   const initialPlugins = useContext(ClientPluginsContext)
-  const [plugins, setPlugins] = useState<ClientPluginView>(
-    () => initialPlugins || { builtinEnabledIds: [], uploaded: [] }
-  )
+  const fetched = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot)
+  const hasInitialPlugins = initialPlugins !== null
 
   useEffect(() => {
-    let cancelled = false
-
-    async function load() {
-      const settings = await fetchPublicSettings()
-      if (!cancelled && settings.plugins) {
-        setPlugins(settings.plugins)
-      }
+    if (!hasInitialPlugins) {
+      void refreshPlugins()
     }
+  }, [hasInitialPlugins])
 
-    load()
-    window.addEventListener("focus", load)
-    return () => {
-      cancelled = true
-      window.removeEventListener("focus", load)
-    }
-  }, [])
-
-  return plugins
+  return fetched ?? initialPlugins ?? EMPTY_PLUGINS
 }
 
 // 内置插件启用状态查询（客户端装配点统一入口）

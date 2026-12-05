@@ -1,6 +1,7 @@
 "use server"
 
 import { prisma } from "@/lib/prisma"
+import { revalidatePublicPages } from "@/lib/revalidate"
 import { revalidatePath } from "next/cache"
 import { headers } from "next/headers"
 import { getCurrentWorkspace } from "@/lib/workspace"
@@ -116,7 +117,7 @@ export async function submitSite(data: {
     })
 
     revalidatePath("/admin/sites")
-    revalidatePath("/")
+    revalidatePublicPages()
     return { success: true }
   } catch (error) {
     console.error("Error submitting site:", error)
