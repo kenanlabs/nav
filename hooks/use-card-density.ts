@@ -1,27 +1,28 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useCallback, useEffect, useState } from "react"
+import { CARD_DENSITY_EVENT, CARD_DENSITY_STORAGE_KEY } from "@/lib/card-density"
 
 export type CardViewMode = "standard" | "compact" | "overview"
 export type CardDensity = Exclude<CardViewMode, "overview">
 
-const STORAGE_KEY = "conan_nav_card_density"
-const EVENT_NAME = "conan-nav-card-density-change"
+const STORAGE_KEY = CARD_DENSITY_STORAGE_KEY
+const EVENT_NAME = CARD_DENSITY_EVENT
+
+// 卡片密度写在 <html data-density> 上，由 CSS 切换布局：
+// 服务端渲染的卡片不需要逐卡订阅 React 状态。文档外壳里有一段内联脚本在首帧前写入该属性
+function readDensity(): CardViewMode {
+  if (typeof document === "undefined") return "standard"
+  const value = document.documentElement.getAttribute("data-density")
+  return value === "compact" || value === "overview" ? value : "standard"
+}
 
 export function useCardDensity() {
-  const [density, setDensityState] = useState<CardViewMode>("standard")
+  // 初值直接取自文档属性：内联脚本已在本组件渲染前写好，首帧即与页面一致
+  const [density, setDensityState] = useState<CardViewMode>(readDensity)
   const [mounted, setMounted] = useState(false)
 
   useEffect(() => {
-    // 从 localStorage 读取存储的模式
-    try {
-      const stored = localStorage.getItem(STORAGE_KEY) as CardViewMode | null
-      if (stored === "compact" || stored === "standard" || stored === "overview") {
-        setDensityState(stored)
-      }
-    } catch {
-      // 忽略 localStorage 限制
-    }
     setMounted(true)
 
     // 监听多组件间同步事件
@@ -40,17 +41,18 @@ export function useCardDensity() {
     return () => window.removeEventListener(EVENT_NAME, handleCustomEvent)
   }, [])
 
-  const setDensity = (newDensity: CardViewMode) => {
+  const setDensity = useCallback((newDensity: CardViewMode) => {
     setDensityState(newDensity)
+    document.documentElement.setAttribute("data-density", newDensity)
     try {
       localStorage.setItem(STORAGE_KEY, newDensity)
     } catch {
-      // 忽略
+      // 忽略 localStorage 限制
     }
     window.dispatchEvent(new CustomEvent<CardViewMode>(EVENT_NAME, { detail: newDensity }))
-  }
+  }, [])
 
-  const toggleDensity = () => {
+  const toggleDensity = useCallback(() => {
     const next =
       density === "standard"
         ? "compact"
@@ -59,7 +61,7 @@ export function useCardDensity() {
           : "standard"
     setDensity(next)
     return next
-  }
+  }, [density, setDensity])
 
   return {
     density,

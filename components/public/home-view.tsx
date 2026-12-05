@@ -1,55 +1,42 @@
+import { getTranslations } from "next-intl/server"
 import { SearchableLayout } from "@/components/layout/searchable-layout"
-import { SiteGrid } from "@/components/layout/site-grid"
+import { SiteGridMarkup } from "@/components/layout/site-card-markup"
 import { CategoryIconBadge } from "@/components/category-icon"
-import type { OverviewData } from "@/components/layout/overview-view"
-import { getCategories } from "@/lib/actions"
-import { getCachedDisplaySettings } from "@/lib/workspace-render"
 import { Separator } from "@/components/ui/separator"
 import { Badge } from "@/components/ui/badge"
-import { getTranslations } from "next-intl/server"
+import { getCachedDisplaySettingsFor } from "@/lib/workspace-render"
+import { getCategoriesForWorkspace } from "@/lib/public-data"
+import type { WorkspaceItem } from "@/lib/prisma"
 
-// 语言解析依赖请求级 Cookie（i18n/request.ts），页面按请求动态渲染；
-// 后台数据更新时由 revalidatePath("/") 触发立即重新渲染
-export default async function HomePage() {
+// 首页正文（静态层与租户层共用）：工作区由调用方解析后传入
+export async function HomeView({ workspace }: { workspace: WorkspaceItem }) {
   // 分类（含站点）与展示设置互不依赖，并行取数
-  const [{ data: categories }, settings] = await Promise.all([
-    getCategories(),
-    getCachedDisplaySettings(),
+  const [{ data: categories, iconSprite }, settings] = await Promise.all([
+    getCategoriesForWorkspace(workspace.id),
+    getCachedDisplaySettingsFor(workspace),
   ])
   const t = await getTranslations("home")
 
-  // 顶栏导航与全局搜索数据直接从分类结果投影，避免再发起两份近重复的全量加载
+  // 顶栏导航数据直接从分类结果投影，避免再发起一份近重复的全量加载。
+  // 搜索与图鉴视图的站点清单不在这里下发，由布局按需请求 /api/sites
   const allCategories = (categories || []).map(c => ({
     id: c.id,
     name: c.name,
     slug: c.slug,
     icon: c.icon,
   }))
-  const flatSites = (categories || []).flatMap(c => c.sites ?? [])
-
-  // 图鉴视图数据：服务端渲染时就地投影给整页视图，避免运行时请求
-  const overviewData: OverviewData = {
-    siteName: settings?.siteName || "Conan Nav",
-    siteDescription: settings?.siteDescription,
-    footerCopyright: settings?.footerCopyright,
-    categories: (categories || []).map((category) => ({
-      id: category.id,
-      name: category.name,
-      sites: (category.sites || []).map((site) => ({
-        id: site.id,
-        name: site.name,
-        url: site.url,
-        iconUrl: site.iconUrl,
-      })),
-    })),
-  }
 
     return (
       <SearchableLayout
         allCategories={allCategories || []}
-        flatSites={flatSites}
         siteName={settings?.siteName}
-        overviewData={overviewData}
+        searchIndexUrl="/api/sites"
+        overview={{
+          siteName: settings?.siteName || "Conan Nav",
+          siteDescription: settings?.siteDescription,
+          footerCopyright: settings?.footerCopyright,
+        }}
+        iconSprite={iconSprite ?? undefined}
       >
       <div className="space-y-8">
         {/* 分类内容 */}
@@ -72,7 +59,7 @@ export default async function HomePage() {
               </div>
 
               {category.sites && category.sites.length > 0 ? (
-                <SiteGrid sites={category.sites} categoryId={category.id} enableDrag />
+                <SiteGridMarkup sites={category.sites} categoryId={category.id} entryAnimation={index === 0} />
               ) : (
                 <div className="flex min-h-[100px] items-center justify-center rounded-xl border border-dashed border-border/80 bg-muted/20">
                   <p className="text-xs text-muted-foreground">{t("noSitesInCategory")}</p>
@@ -95,4 +82,3 @@ export default async function HomePage() {
     </SearchableLayout>
   )
 }
-

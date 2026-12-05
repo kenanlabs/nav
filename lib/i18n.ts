@@ -4,6 +4,9 @@ export type Locale = (typeof locales)[number]
 
 export const defaultLocale: Locale = "zh"
 
+// 内部路由段的占位语言：表示「跟随系统默认语言」，由 middleware 改写产生，不出现在对外 URL 中
+export const AUTO_LOCALE = "auto"
+
 export const LOCALE_COOKIE = "NEXT_LOCALE"
 
 // Cookie 有效期一年，与常见 i18n 方案保持一致

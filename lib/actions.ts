@@ -1,10 +1,10 @@
 "use server"
 
 import { prisma, Prisma, ciContains } from "./prisma"
+import { revalidatePublicPages } from "@/lib/revalidate"
 import { revalidatePath } from "next/cache"
 import bcrypt from "bcryptjs"
 import { isLocale, type Locale } from "./i18n"
-import { getSystemSettingsRecord } from "./settings"
 import { z } from "zod"
 
 // 分页参数钳制：客户端可传任意值——pageSize=1e9 会全表拉取、负 page 产生负 skip
@@ -31,6 +31,16 @@ import {
 import type { WorkspaceItem } from "./prisma"
 // 动态渲染信号错误判定已收敛到 lib/next-errors.ts（含 NEXT_DYNAMIC_NO_SSR_CODE）
 import { isNextDynamicError } from "@/lib/next-errors"
+import { getSystemSettingsRecord } from "./settings"
+import {
+  getAboutPageForWorkspace,
+  getAllCategoriesForWorkspace,
+  getCategoriesForWorkspace,
+  getCategoryBySlugForWorkspace,
+  getDisplaySettingsForWorkspace,
+  getSitesForWorkspace,
+  searchSitesForWorkspace,
+} from "./public-data"
 
 // ==================== 安全辅助 ====================
 
@@ -220,8 +230,7 @@ export async function updateWorkspaceDisplaySettings(data: {
         aboutContent: data.aboutContent?.trim() || null,
       },
     })
-    revalidatePath("/", "layout")
-    revalidatePath("/about")
+    revalidatePublicPages()
     revalidatePath("/admin/workspaces")
     return { success: true, data: updated }
   } catch (error) {
@@ -271,7 +280,7 @@ export async function createWorkspace(data: {
         order: data.order ?? 0,
       },
     })
-    revalidatePath("/", "layout")
+    revalidatePublicPages()
     revalidatePath("/admin/workspaces")
     await writeAuditLog(
       "CREATE",
@@ -331,7 +340,7 @@ export async function updateWorkspace(id: string, data: {
       where: { id },
       data: updateData,
     })
-    revalidatePath("/", "layout")
+    revalidatePublicPages()
     revalidatePath("/admin/workspaces")
     await writeAuditLog(
       "UPDATE",
@@ -368,7 +377,7 @@ export async function deleteWorkspace(id: string) {
       await tx.domain.deleteMany({ where: { workspaceId: id } })
       await tx.workspace.delete({ where: { id } })
     })
-    revalidatePath("/", "layout")
+    revalidatePublicPages()
     revalidatePath("/admin/workspaces")
     await writeAuditLog(
       "DELETE",
@@ -404,7 +413,7 @@ export async function setPrimaryWorkspace(id: string) {
         data: { isDefault: true, isPublished: true },
       })
     })
-    revalidatePath("/", "layout")
+    revalidatePublicPages()
     revalidatePath("/admin/workspaces")
     await writeAuditLog(
       "UPDATE",
@@ -455,7 +464,7 @@ export async function addWorkspaceDomain(workspaceId: string, rawHost: string) {
     const domain = await prisma.domain.create({
       data: { host, workspaceId },
     })
-    revalidatePath("/", "layout")
+    revalidatePublicPages()
     revalidatePath("/admin/workspaces")
     await writeAuditLog(
       "CREATE",
@@ -477,7 +486,7 @@ export async function removeWorkspaceDomain(domainId: string) {
   try {
     // delete 返回被删行：借它拿到 host 供审计日志使用，无需额外查询
     const domain = await prisma.domain.delete({ where: { id: domainId } })
-    revalidatePath("/", "layout")
+    revalidatePublicPages()
     revalidatePath("/admin/workspaces")
     await writeAuditLog("DELETE", "domain", domainId, `解绑域名 ${domain.host}`)
     return { success: true }
@@ -529,105 +538,18 @@ export async function verifyWorkspaceDomain(domainId: string) {
 // ==================== Categories ====================
 
 export async function getCategories() {
-  try {
-    // 前台按当前请求的工作区（域名/预览参数解析）过滤
-    const workspace = await getCurrentWorkspace()
-    const categories = await prisma.category.findMany({
-      where: { workspaceId: workspace.id },
-      orderBy: { order: 'asc' },
-      // 显式投影：此结果直接序列化进首页 RSC payload，
-      // 必须排除 detailContent 等大字段（详情弹窗按需经 getSiteDetail 拉取）
-      select: {
-        id: true,
-        name: true,
-        slug: true,
-        icon: true,
-        order: true,
-        sites: {
-          where: { isPublished: true },
-          orderBy: [{ isPinned: 'desc' }, { order: 'asc' }],
-          select: {
-            id: true,
-            name: true,
-            url: true,
-            description: true,
-            iconUrl: true,
-            categoryId: true,
-            isPinned: true,
-            isPublished: true,
-            hasDetail: true,
-            order: true,
-            category: { select: { name: true } },
-          },
-        },
-      },
-    })
-    return { success: true, data: categories }
-  } catch (error) {
-    if (isNextDynamicError(error)) throw error
-    console.error("Error fetching categories:", error)
-    return { success: false, error: "Failed to fetch categories" }
-  }
+  const workspace = await getCurrentWorkspace()
+  return getCategoriesForWorkspace(workspace.id)
 }
 
 export async function getCategoryBySlug(slug: string) {
-  try {
-    // slug 唯一性收敛到工作区内：同一 slug 可在不同工作区各自存在
-    const workspace = await getCurrentWorkspace()
-    const category = await prisma.category.findFirst({
-      where: { slug, workspaceId: workspace.id },
-      // 显式投影：与 getCategories 同口径，避免 detailContent 进入列表 payload
-      select: {
-        id: true,
-        name: true,
-        slug: true,
-        icon: true,
-        order: true,
-        sites: {
-          where: { isPublished: true },
-          orderBy: [{ isPinned: 'desc' }, { order: 'asc' }],
-          select: {
-            id: true,
-            name: true,
-            url: true,
-            description: true,
-            iconUrl: true,
-            categoryId: true,
-            isPinned: true,
-            isPublished: true,
-            hasDetail: true,
-            order: true,
-            category: { select: { name: true } },
-          },
-        },
-      },
-    })
-    if (!category) {
-      return { success: false, error: "Category not found" }
-    }
-    return { success: true, data: category }
-  } catch (error) {
-    if (isNextDynamicError(error)) throw error
-    console.error("Error fetching category:", error)
-    return { success: false, error: "Failed to fetch category" }
-  }
+  const workspace = await getCurrentWorkspace()
+  return getCategoryBySlugForWorkspace(workspace.id, slug)
 }
 
 export async function getAllCategories() {
-  try {
-    const workspace = await getCurrentWorkspace()
-    const categories = await prisma.category.findMany({
-      where: { workspaceId: workspace.id },
-      orderBy: { order: 'asc' },
-      // 仅顶栏/筛选所需的导航字段
-      select: { id: true, name: true, slug: true, icon: true },
-    })
-    return { success: true, data: categories }
-  } catch (error) {
-    if (isNextDynamicError(error)) throw error
-    console.error("Error fetching all categories:", error)
-    return { success: false, error: "Failed to fetch categories" }
-  }
+  const workspace = await getCurrentWorkspace()
+  return getAllCategoriesForWorkspace(workspace.id)
 }
 
 // 后台专用：当前选中工作区的全部分类（网址编辑表单等）
@@ -747,7 +669,7 @@ export async function createCategory(data: {
       },
     })
     revalidatePath("/admin/categories")
-    revalidatePath("/")
+    revalidatePublicPages()
     await writeAuditLog(
       "CREATE",
       "category",
@@ -802,12 +724,12 @@ export async function updateCategory(id: string, data: {
       data: updateData,
     })
     revalidatePath("/admin/categories")
-    revalidatePath("/")
+    revalidatePublicPages()
     // slug 变更时旧路径也要失效，避免旧 URL 持续返回旧内容
     if (existing && existing.slug !== category.slug) {
-      revalidatePath(`/category/${existing.slug}`)
+      revalidatePublicPages()
     }
-    revalidatePath(`/category/${category.slug}`)
+    revalidatePublicPages()
     await writeAuditLog(
       "UPDATE",
       "category",
@@ -839,7 +761,7 @@ export async function updateCategoriesOrder(items: { id: string; order: number }
       }
     })
     revalidatePath("/admin/categories")
-    revalidatePath("/")
+    revalidatePublicPages()
     if (validItems.length > 0) {
       await writeAuditLog(
         "UPDATE",
@@ -910,7 +832,7 @@ export async function updateSitesOrder(categoryId: string, orderedIds: string[])
       }
     })
     revalidatePath("/admin/sites")
-    revalidatePath("/")
+    revalidatePublicPages()
     if (finalOrder.length > 0) {
       await writeAuditLog(
         "UPDATE",
@@ -954,7 +876,7 @@ export async function deleteCategory(id: string) {
       }
     }
     revalidatePath("/admin/categories")
-    revalidatePath("/")
+    revalidatePublicPages()
     await writeAuditLog("DELETE", "category", id, `删除分类「${result.name}」`)
     return { success: true }
   } catch (error) {
@@ -967,35 +889,8 @@ export async function deleteCategory(id: string) {
 // ==================== Sites ====================
 
 export async function getSites() {
-  try {
-    // 仅返回已发布站点：此 Action 可被客户端直接调用，
-    // 按当前请求的工作区过滤（Site 经 Category 归属工作区）
-    const workspace = await getCurrentWorkspace()
-    const categoryIds = await getWorkspaceCategoryIds(workspace.id)
-    const sites = await prisma.site.findMany({
-      where: { isPublished: true, categoryId: { in: categoryIds } },
-      orderBy: [{ isPinned: 'desc' }, { order: 'asc' }],
-      // 显式投影：仅搜索/卡片所需字段，排除 detailContent 等大字段
-      select: {
-        id: true,
-        name: true,
-        url: true,
-        description: true,
-        iconUrl: true,
-        categoryId: true,
-        isPublished: true,
-        isPinned: true,
-        hasDetail: true,
-        order: true,
-        category: { select: { name: true } },
-      },
-    })
-    return { success: true, data: sites }
-  } catch (error) {
-    if (isNextDynamicError(error)) throw error
-    console.error("Error fetching sites:", error)
-    return { success: false, error: "Failed to fetch sites" }
-  }
+  const workspace = await getCurrentWorkspace()
+  return getSitesForWorkspace(workspace.id)
 }
 
 export async function getSitesWithPagination(params: {
@@ -1421,8 +1316,7 @@ export async function createSite(data: {
     })
 
     revalidatePath("/admin/sites")
-    revalidatePath("/")
-    revalidatePath(`/category/${site.category?.slug || ''}`)
+    revalidatePublicPages()
 
     if (auditActor) {
       await recordAuditLog({
@@ -1589,12 +1483,12 @@ export async function updateSite(id: string, data: {
     })
 
     revalidatePath("/admin/sites")
-    revalidatePath("/")
+    revalidatePublicPages()
     // 分类迁移时新旧两个分类页都要失效（与 updateCategory 的 slug 变更口径一致）
     if (oldCategorySlug && oldCategorySlug !== site.category?.slug) {
-      revalidatePath(`/category/${oldCategorySlug}`)
+      revalidatePublicPages()
     }
-    revalidatePath(`/category/${site.category?.slug || ''}`)
+    revalidatePublicPages()
 
     // 事件总线：发布状态变化时通知订阅插件（false→true 发布 / true→false 下架）
     if (publishedBefore !== null && site.isPublished !== publishedBefore) {
@@ -1635,8 +1529,7 @@ export async function toggleSitePin(id: string) {
       include: { category: true },
     })
     revalidatePath("/admin/sites")
-    revalidatePath("/")
-    revalidatePath(`/category/${updated.category?.slug || ''}`)
+    revalidatePublicPages()
     await writeAuditLog(
       "UPDATE",
       "site",
@@ -1665,8 +1558,7 @@ export async function deleteSite(id: string) {
       },
     })
     revalidatePath("/admin/sites")
-    revalidatePath("/")
-    revalidatePath(`/category/${site.category?.slug || ''}`)
+    revalidatePublicPages()
 
     const auditActor = await getAdminSession()
     if (auditActor) {
@@ -1720,8 +1612,7 @@ export async function toggleSitePublish(id: string) {
       },
     })
     revalidatePath("/admin/sites")
-    revalidatePath("/")
-    revalidatePath(`/category/${site.category?.slug || ''}`)
+    revalidatePublicPages()
 
     // 事件总线：发布状态翻转时通知订阅插件
     await firePluginWebhook(site.isPublished ? "sitePublished" : "siteUnpublished", {
@@ -2419,58 +2310,11 @@ export async function changePassword(
   }
 }
 
-
 // ==================== Search ====================
 
 export async function searchSites(query: string) {
-  try {
-    // trim：避免 ?q=%20foo 以含前导空格的串做精确 contains 搜索
-    const keyword = query.trim()
-    if (!keyword) {
-      return { success: true, data: [] }
-    }
-
-    // 搜索范围限定在当前请求的工作区
-    const workspace = await getCurrentWorkspace()
-    const categoryIds = await getWorkspaceCategoryIds(workspace.id)
-    const sites = await prisma.site.findMany({
-      where: {
-        AND: [
-          { isPublished: true },
-          { categoryId: { in: categoryIds } },
-          {
-            OR: [
-              { name: ciContains(keyword) },
-              { description: ciContains(keyword) },
-              { url: ciContains(keyword) },
-            ],
-          },
-        ],
-      },
-      orderBy: { order: 'asc' },
-      // 显式投影：此 Action 可被客户端直接调用，整行返回会泄露
-      // submitterIp/submitterContact 并外带 detailContent 大字段，与 getSites 同口径
-      select: {
-        id: true,
-        name: true,
-        url: true,
-        description: true,
-        iconUrl: true,
-        categoryId: true,
-        isPublished: true,
-        isPinned: true,
-        hasDetail: true,
-        order: true,
-        category: { select: { name: true } },
-      },
-    })
-
-    return { success: true, data: sites }
-  } catch (error) {
-    if (isNextDynamicError(error)) throw error
-    console.error("Error searching sites:", error)
-    return { success: false, error: "Failed to search sites" }
-  }
+  const workspace = await getCurrentWorkspace()
+  return searchSitesForWorkspace(workspace.id, query)
 }
 
 // ==================== System Settings ====================
@@ -2490,65 +2334,16 @@ export async function getSystemSettings() {
   }
 }
 
-// 前台展示配置：工作区覆盖项优先，未设置时回退全局 SystemSettings。
-// 显式字段投影——本函数同样可被客户端直接调用，
-// 绝不能整行返回（aboutContent/enabledPlugins/pluginConfigs 不外泄）
-
+// 前台展示配置：按当前请求的工作区覆盖后返回，字段投影见 lib/public-data.ts
 export async function getDisplaySettings() {
   const workspace = await getCurrentWorkspace()
-  let settings: Record<string, unknown> = {}
-  try {
-    settings = ((await getSystemSettingsRecord()) ?? {}) as Record<string, unknown>
-  } catch (error) {
-    if (isNextDynamicError(error)) throw error
-    console.error("Error fetching display settings:", error)
-  }
-  const str = (v: unknown) => (typeof v === "string" ? v : undefined)
-  const bool = (v: unknown) => (typeof v === "boolean" ? v : undefined)
-  const num = (v: unknown) => (typeof v === "number" ? v : undefined)
-  // 显式字段投影——本函数同样可被客户端直接调用，
-  // 绝不能整行返回（aboutContent/enabledPlugins/pluginConfigs 不外泄）
-  return {
-    siteName: workspace.siteName || str(settings.siteName),
-    siteDescription: workspace.siteDescription || str(settings.siteDescription),
-    siteLogo: workspace.siteLogo || (settings.siteLogo as string | null | undefined),
-    favicon: workspace.favicon || (settings.favicon as string | null | undefined),
-    pageSize: num(settings.pageSize),
-    showFooter: bool(settings.showFooter),
-    footerCopyright: str(settings.footerCopyright),
-    footerLinks: Array.isArray(settings.footerLinks)
-      ? (settings.footerLinks as Array<{ name: string; url: string }>)
-      : undefined,
-    showAdminLink: bool(settings.showAdminLink),
-    showIcp: bool(settings.showIcp),
-    icpNumber: (settings.icpNumber as string | null | undefined) ?? undefined,
-    icpLink: (settings.icpLink as string | null | undefined) ?? undefined,
-    githubUrl: (settings.githubUrl as string | null | undefined) ?? undefined,
-    defaultLanguage: str(settings.defaultLanguage),
-    enableAnimations: bool(settings.enableAnimations) ?? true,
-    // 自定义代码为全局配置（不参与工作区覆盖），显式透传以保证类型可见；
-    // 公开接口 /api/settings 会在装配层剔除这两个字段，不外泄给客户端
-    customHeadCode: settings.customHeadCode as string | null | undefined,
-    customBodyCode: settings.customBodyCode as string | null | undefined,
-  }
+  return getDisplaySettingsForWorkspace(workspace)
 }
 
-// About 页数据：总开关取 about-page 内置插件的启用状态，
-// 内容按工作区覆盖、空则回退全局。仅供 /about 页与 sitemap 服务端调用，
-// 避免整篇 Markdown 进入公开设置接口
+// About 页数据（当前请求的工作区），见 lib/public-data.ts
 export async function getAboutPage() {
-  const [workspace, settingsRecord, aboutEnabled] = await Promise.all([
-    getCurrentWorkspace(),
-    getSystemSettingsRecord().catch(() => null),
-    isPluginEnabled("about-page"),
-  ])
-  const settings = settingsRecord
-  return {
-    enabled: aboutEnabled,
-    siteName:
-      workspace.siteName || (settings?.siteName ?? "Conan Nav"),
-    content: workspace.aboutContent || settings?.aboutContent || "",
-  }
+  const workspace = await getCurrentWorkspace()
+  return getAboutPageForWorkspace(workspace)
 }
 
 // 允许写入的设置字段白名单：拒绝任意字段注入（如伪造 footerHtml 等）
@@ -2687,8 +2482,7 @@ export async function updateSystemSettings(data: {
     }
 
     revalidatePath("/admin/settings")
-    revalidatePath("/")
-    revalidatePath("/about")
+    revalidatePublicPages()
     revalidatePath("/admin/dashboard")
     await writeAuditLog("UPDATE", "settings", settings.id, "更新系统设置")
 
@@ -3122,8 +2916,7 @@ export async function importData(
     }, { timeout: 30_000, maxWait: 10_000 })
 
     // 重新验证缓存
-    revalidatePath('/', 'layout')
-    revalidatePath('/category/[slug]', 'page')
+    revalidatePublicPages()
 
     const skippedNote = skippedSites > 0 ? `，已跳过 ${skippedSites} 条非法或重复URL记录` : ''
     await writeAuditLog(
@@ -3292,8 +3085,7 @@ async function importFullBackup(
     }
   }
 
-  revalidatePath('/', 'layout')
-  revalidatePath('/category/[slug]', 'page')
+  revalidatePublicPages()
 
   const domainNote = skippedDomains > 0 ? `，跳过 ${skippedDomains} 个冲突域名` : ''
   const siteNote = skippedSites > 0 ? `，跳过 ${skippedSites} 条非法或重复站点` : ''
@@ -3453,8 +3245,7 @@ export async function importBookmarks(
     }, { timeout: 30_000, maxWait: 10_000 })
 
     // 重新验证缓存
-    revalidatePath('/', 'layout')
-    revalidatePath('/category/[slug]', 'page')
+    revalidatePublicPages()
 
     const bookmarkSkippedNote = skippedSites > 0 ? `，已跳过 ${skippedSites} 条非法URL记录` : ''
     await writeAuditLog(

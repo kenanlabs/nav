@@ -2,7 +2,6 @@
 
 import { useEffect, useRef, useState } from "react"
 import { Header } from "./header"
-import type { OverviewData } from "./overview-view"
 
 interface ScrollHeaderProps {
   categories: Array<{
@@ -16,7 +15,10 @@ interface ScrollHeaderProps {
   onSearchChange?: (query: string) => void
   currentCategory?: string
   useAnchorLinks?: boolean
-  overviewData?: OverviewData
+  // 图鉴模式是否在本页可用（仅首页）
+  overviewEnabled?: boolean
+  // 图标由雪碧图提供时，逐图标的 favicon 服务切换按钮不再生效，予以隐藏
+  spriteIcons?: boolean
 }
 
 // 点击分类后锁定高亮的时长（覆盖平滑滚动期），期间滚动事件不重算
@@ -36,7 +38,8 @@ export function ScrollHeader({
   onSearchChange,
   currentCategory: initialCategory = "",
   useAnchorLinks = false,
-  overviewData,
+  overviewEnabled = false,
+  spriteIcons = false,
 }: ScrollHeaderProps) {
   const [activeCategory, setActiveCategory] = useState(initialCategory)
   const clickLockUntilRef = useRef(0)
@@ -108,7 +111,8 @@ export function ScrollHeader({
       onSearchChange={onSearchChange}
       useAnchorLinks={useAnchorLinks}
       onCategoryClick={handleCategoryClick}
-      overviewData={overviewData}
+      overviewEnabled={overviewEnabled}
+      spriteIcons={spriteIcons}
     />
   )
 }

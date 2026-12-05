@@ -10,7 +10,6 @@ import { ThemeToggle } from "@/components/theme-toggle"
 import { LocaleToggle } from "@/components/locale-toggle"
 import { FaviconServiceToggle } from "@/components/favicon-service-toggle"
 import { CardDensityToggle } from "@/components/card-density-toggle"
-import type { OverviewData } from "@/components/layout/overview-view"
 import {
   Drawer,
   DrawerContent,
@@ -21,7 +20,7 @@ import {
 import { useMediaQuery } from "@/hooks/use-media-query"
 import { useCardDensity } from "@/hooks/use-card-density"
 import { Search, X } from "lucide-react"
-import { fetchPublicSettings } from "@/lib/client-settings"
+import { usePublicSettings } from "@/components/layout/public-settings-provider"
 import { PluginHeaderSlot, PluginSlot } from "@/lib/plugins/client"
 import { CategoryIcon, CategoryIconBadge } from "@/components/category-icon"
 
@@ -41,8 +40,10 @@ interface HeaderProps {
   onSearchSubmit?: (query: string) => void
   useAnchorLinks?: boolean
   onCategoryClick?: (slug: string) => void
-  // 图鉴视图数据：仅首页传入，该模式下的精简顶栏也随之只在首页生效
-  overviewData?: OverviewData
+  // 图鉴模式是否在本页可用（仅首页）：该模式下的精简顶栏也随之只在首页生效
+  overviewEnabled?: boolean
+  // 图标由雪碧图提供：隐藏逐图标的 favicon 服务切换按钮
+  spriteIcons?: boolean
 }
 
 export function Header({
@@ -55,42 +56,20 @@ export function Header({
   onSearchSubmit,
   useAnchorLinks = false,
   onCategoryClick,
-  overviewData,
+  overviewEnabled = false,
+  spriteIcons = false,
 }: HeaderProps) {
-  const [logo, setLogo] = useState<string | null>(siteLogo)
+  const { siteLogo: settingsLogo } = usePublicSettings()
+  const logo = siteLogo ?? settingsLogo
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [mounted, setMounted] = useState(false)
   const isDesktop = useMediaQuery("(min-width: 768px)")
   const { isOverview } = useCardDensity()
   const t = useTranslations("header")
-  const overviewMode = Boolean(overviewData) && isOverview
+  const overviewMode = overviewEnabled && isOverview
 
   useEffect(() => {
     setMounted(true)
-  }, [])
-
-  useEffect(() => {
-    let cancelled = false
-
-    async function loadSettings() {
-      const settings = await fetchPublicSettings()
-      if (!cancelled) {
-        if (settings.siteLogo) setLogo(settings.siteLogo)
-      }
-    }
-
-    loadSettings()
-
-    const handleFocus = () => {
-      loadSettings()
-    }
-
-    window.addEventListener('focus', handleFocus)
-
-    return () => {
-      cancelled = true
-      window.removeEventListener('focus', handleFocus)
-    }
   }, [])
 
   const handleClearSearch = () => {
@@ -480,7 +459,7 @@ export function Header({
             <CardDensityToggle />
             {!overviewMode && (
               <>
-                <FaviconServiceToggle />
+                {!spriteIcons && <FaviconServiceToggle />}
                 {/* 插件工具按钮槽（如诗词显隐切换） */}
                 <PluginSlot position="headerTools" />
                 <LocaleToggle />

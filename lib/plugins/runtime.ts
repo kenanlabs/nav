@@ -36,7 +36,9 @@ export async function isPluginEnabled(id: string): Promise<boolean> {
   }
 
   try {
-    const settings = await prisma.systemSettings.findFirst()
+    const settings = await prisma.systemSettings.findFirst({
+      select: { enabledPlugins: true },
+    })
     return parseStringArray(settings?.enabledPlugins).includes(id)
   } catch (error) {
     logger.warn("[plugins] enabled lookup failed, fallback to disabled:", error)
@@ -100,7 +102,9 @@ export async function getPluginConfig(
   if (!fields || fields.length === 0) return {}
 
   try {
-    const settings = await prisma.systemSettings.findFirst()
+    const settings = await prisma.systemSettings.findFirst({
+      select: { pluginConfigs: true },
+    })
     const stored = parseConfigMap(settings?.pluginConfigs)[id]
     return resolveConfig(fields, stored)
   } catch (error) {

@@ -23,7 +23,9 @@ export async function getMergedPlugins(): Promise<MergedPlugin[]> {
 
 async function getBuiltinPluginsSafe(): Promise<MergedPlugin[]> {
   try {
-    const settings = await prisma.systemSettings.findFirst()
+    const settings = await prisma.systemSettings.findFirst({
+      select: { enabledPlugins: true },
+    })
     const enabledIds = new Set(parseStringArray(settings?.enabledPlugins))
     return pluginRegistry.map((def) => ({
       id: def.id,

@@ -1,49 +1,18 @@
 "use client"
 
-import { useEffect, useState } from "react"
 import Link from "next/link"
 import { useTranslations } from "next-intl"
 import { Separator } from "@/components/ui/separator"
-import { fetchPublicSettings, type PublicSettings } from "@/lib/client-settings"
+import { usePublicSettings } from "@/components/layout/public-settings-provider"
 import { PluginFooterSlot, useBuiltinPluginEnabled } from "@/lib/plugins/client"
 
-// 获取动态版权信息
-function getDefaultCopyright(): string {
-  const year = new Date().getFullYear()
-  return `© ${year} Conan Nav. All rights reserved.`
-}
-
 export function Footer() {
-  const [settings, setSettings] = useState<PublicSettings | null>(null)
+  const settings = usePublicSettings()
   const aboutEnabled = useBuiltinPluginEnabled("about-page")
   const t = useTranslations("footer")
 
-  useEffect(() => {
-    let cancelled = false
-
-    async function loadSettings() {
-      const data = await fetchPublicSettings()
-      if (!cancelled) {
-        setSettings(data)
-      }
-    }
-
-    loadSettings()
-
-    const handleFocus = () => {
-      loadSettings()
-    }
-
-    window.addEventListener('focus', handleFocus)
-
-    return () => {
-      cancelled = true
-      window.removeEventListener('focus', handleFocus)
-    }
-  }, [])
-
   // 如果设置为不显示底部，返回 null
-  if (settings && !settings.showFooter) {
+  if (!settings.showFooter) {
     return null
   }
 
@@ -54,10 +23,10 @@ export function Footer() {
           <div className="flex flex-col items-center justify-between space-y-4 sm:flex-row sm:space-y-0">
             <div className="flex flex-col items-center space-y-1 sm:items-start">
               <p className="text-sm text-muted-foreground">
-                {settings?.footerCopyright || getDefaultCopyright()}
+                {settings.footerCopyright}
               </p>
               {/* 备案信息 */}
-              {settings?.showIcp && settings.icpNumber && (
+              {settings.showIcp && settings.icpNumber && (
                 <p className="text-xs text-muted-foreground">
                   {settings.icpLink ? (
                     <a
@@ -76,7 +45,7 @@ export function Footer() {
             </div>
             <div className="flex flex-wrap items-center justify-center gap-4 sm:justify-end">
               {/* 友情链接 */}
-              {settings?.footerLinks && settings.footerLinks.length > 0 && (
+              {settings.footerLinks && settings.footerLinks.length > 0 && (
                 <>
                   {settings.footerLinks.map((link, index) => (
                     <a
@@ -105,7 +74,7 @@ export function Footer() {
                 </>
               )}
               {/* 管理后台链接 - 根据设置显示或隐藏 */}
-              {settings?.showAdminLink && (
+              {settings.showAdminLink && (
                 <a
                   href="/admin"
                   className="text-sm text-muted-foreground hover:text-foreground"

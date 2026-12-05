@@ -26,6 +26,12 @@ export function AdminAuthProvider({
     setIsAdmin(Boolean(initialIsAdmin))
   }, [initialIsAdmin])
 
+  // 登录态写到 <html data-admin>：前台卡片的「编辑」按钮由 CSS 按该属性显隐，
+  // 卡片是服务端渲染的，不逐卡订阅 React 状态
+  useEffect(() => {
+    document.documentElement.setAttribute("data-admin", isAdmin ? "true" : "false")
+  }, [isAdmin])
+
   const refreshAdminStatus = useCallback(async () => {
     try {
       const res = await fetch("/api/admin/status", {

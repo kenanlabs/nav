@@ -13,8 +13,6 @@ export function AnimationSync() {
         document.documentElement.setAttribute("data-animations", enabled ? "true" : "false")
       }
     }
-    sync()
-
     const onSettingsChanged = (e: Event) => {
       const customEvent = e as CustomEvent<{ enableAnimations?: boolean }>
       if (customEvent.detail && typeof customEvent.detail.enableAnimations === "boolean") {

@@ -1,29 +1,31 @@
+import { redirect } from "next/navigation"
+import { getTranslations } from "next-intl/server"
 import { SearchPageHeader } from "@/components/layout/search-page-header"
 import { Footer } from "@/components/layout/footer"
 import { SiteCard } from "@/components/layout/site-card"
 import { TooltipProvider } from "@/components/ui/tooltip"
-import { searchSites, getAllCategories } from "@/lib/actions"
-import { getCachedDisplaySettings } from "@/lib/workspace-render"
-import { redirect } from "next/navigation"
-import { getTranslations } from "next-intl/server"
+import { getAllCategoriesForWorkspace, searchSitesForWorkspace } from "@/lib/public-data"
+import { getCachedDisplaySettingsFor } from "@/lib/workspace-render"
+import type { WorkspaceItem } from "@/lib/prisma"
 
-interface SearchPageProps {
-  searchParams: Promise<{
-    q?: string
-  }>
+interface SearchViewProps {
+  workspace: WorkspaceItem
+  query?: string
 }
 
-export default async function SearchPage({ searchParams }: SearchPageProps) {
-  const { q: query } = await searchParams
-  const { data: categories } = await getAllCategories()
-  const settings = await getCachedDisplaySettings()
-  const t = await getTranslations("search")
+// 搜索页正文（静态层与租户层共用）：结果依赖查询串，按请求渲染
+export async function SearchView({ workspace, query }: SearchViewProps) {
+  const [{ data: categories }, settings, t] = await Promise.all([
+    getAllCategoriesForWorkspace(workspace.id),
+    getCachedDisplaySettingsFor(workspace),
+    getTranslations("search"),
+  ])
 
   if (!query) {
     redirect("/")
   }
 
-  const { data: sites } = await searchSites(query)
+  const { data: sites } = await searchSitesForWorkspace(workspace.id, query)
 
   return (
     <div className="min-h-screen flex flex-col">

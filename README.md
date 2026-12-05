@@ -46,6 +46,7 @@ A clean and modern link navigation system built with Next.js 15, Prisma, and sha
 - **Production optimization** - unified logging, silent in production
 - **Data visualization** - visit frequency charts with Recharts
 - **Performance** - database index optimization, client-side real-time search (< 10ms response)
+- **Public page cache** - public pages are cached per language (incremental static regeneration) and served without touching the database on a hit; dashboard writes invalidate immediately, and icons are merged into one sprite so the whole page needs a single image request
 - **Smart icons** - user config > smart favicon > first-letter icon (graceful degradation)
 - **ICP filing support** - optional ICP filing number and link in the frontend footer
 - **Subdomain workspace routing** - exact domain matching with isolated content and per-workspace branding overrides
@@ -307,6 +308,7 @@ pm2 save
 | `POSTGRES_URL` | PostgreSQL connection string (highest priority for auto-detection) | `postgresql://user:pass@localhost:5432/nav` | ❌ (PostgreSQL mode only) |
 | `DATABASE_URL` | Legacy compat: a `postgres://` prefixed value is treated as `POSTGRES_URL` | `postgresql://user:pass@host:5432/nav` | ❌ |
 | `SQLITE_PATH` | SQLite database file path (directory and file are created automatically) | `./data/nav.db` | ❌ (default) |
+| `ICON_SPRITE_DIR` | Directory for the generated icon sprite sheet (one image request per page instead of one per site). SQLite mode defaults to `icons/` next to the database file; point it to a writable directory in PostgreSQL mode. Sprites switch off automatically when the directory is not writable | `/app/data/icons` | ❌ (SQLite default) |
 | `SESSION_SECRET` | Session signing key (HMAC), falls back to `NEXTAUTH_SECRET` | random string (`openssl rand -base64 32`) | ✅ in production (server refuses to start without it; dev/build fall back to a per-build random key) |
 | `NEXTAUTH_SECRET` | Encryption key (also used as session signing fallback) | random string (`openssl rand -base64 32`) | ❌ (one of the two; Docker generates a fallback) |
 | `NEXTAUTH_URL` | Full app URL | `http://localhost:3000` or `https://your-domain.com` | ❌ (Docker default) |
@@ -422,13 +424,13 @@ npm run db:push
 #### Data update flow
 
 1. **Via the admin dashboard** (recommended)
-   - Add/modify sites or categories in the dashboard
-   - The frontend updates immediately (pages render dynamically and every write triggers cache revalidation)
+   - Add/modify sites, categories or system settings in the dashboard
+   - The frontend updates immediately: public pages are cached per language (incremental static regeneration), and every write invalidates the cache so the next visit regenerates the page
    - ✅ **no service restart or rebuild needed**
 
 2. **Direct database access**
    - Modify the database directly with SQL, Prisma Studio, etc.
-   - The frontend has **no way to know** about such changes — pages are rendered from the database on each request, so reads take effect immediately, but aggregated fields (e.g. category counts) cached in the app may be stale until the next write via the app
+   - Such changes bypass the app's cache invalidation, so the frontend catches up automatically after at most **10 minutes** (the safety-net revalidation interval); restart the service to apply immediately
    - ⚠️ **avoid direct database access** unless you know what you are changing
 
 #### Best practices

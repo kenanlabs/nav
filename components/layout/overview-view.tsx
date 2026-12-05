@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useState, type CSSProperties } from "react"
 import Image from "next/image"
 import { useTranslations } from "next-intl"
 import {
@@ -9,12 +9,16 @@ import {
   proxyIconUrlIfPossible,
   type FaviconService,
 } from "@/hooks/use-favicon-service"
+import type { SpriteCell } from "@/types/icon-sprite"
 
 export interface OverviewSiteEntry {
   id: string
   name: string
   url: string
   iconUrl: string | null
+  // 图标雪碧图中的网格位置：有值时直接取图，不再逐个请求 /api/icon；
+  // null 表示服务端已确认该站点取不到图标，同样不再请求
+  iconCell?: SpriteCell | null
 }
 
 export interface OverviewCategoryEntry {
@@ -35,11 +39,13 @@ function OverviewSiteIcon({
   iconUrl,
   siteUrl,
   service,
+  iconCell,
 }: {
   name: string
   iconUrl: string | null
   siteUrl: string
   service: FaviconService
+  iconCell?: SpriteCell | null
 }) {
   const [loadState, setLoadState] = useState<"loading" | "loaded" | "error">("loading")
   const initial = useMemo(() => (name.trim().charAt(0) || "?").toUpperCase(), [name])
@@ -57,6 +63,22 @@ function OverviewSiteIcon({
   useEffect(() => {
     setLoadState(iconSrc ? "loading" : "error")
   }, [iconSrc])
+
+  if (iconCell === null) {
+    return (
+      <span className="flex h-4 w-4 shrink-0 items-center justify-center overflow-hidden rounded-[3px] bg-muted text-[9px] font-bold text-muted-foreground">
+        {initial}
+      </span>
+    )
+  }
+  if (iconCell) {
+    return (
+      <span
+        className="nav-icon-xs"
+        style={{ "--cx": iconCell.x, "--cy": iconCell.y } as CSSProperties}
+      />
+    )
+  }
 
   return (
     <span className="flex h-4 w-4 shrink-0 items-center justify-center overflow-hidden rounded-[3px]">
@@ -145,6 +167,7 @@ export function OverviewView({ data }: { data: OverviewData }) {
                         iconUrl={site.iconUrl}
                         siteUrl={site.url}
                         service={service}
+                        iconCell={site.iconCell}
                       />
                       <a
                         href={site.url}

@@ -1,4 +1,4 @@
-import { prisma } from "@/lib/prisma"
+import { prisma, Prisma, dbProvider } from "@/lib/prisma"
 import { assertPluginEnabled } from "@/lib/plugins/runtime"
 import { PluginDisabledError } from "@/lib/plugins/types"
 import { getAdminSession } from "@/lib/api-auth"
@@ -140,6 +140,39 @@ export async function getVisitStats(days: number = 30, limit: number = 10) {
   }
 }
 
+// 按日聚合下推到数据库，日界按服务器本地时区计算，与 getTodayVisitStats 的「今日」口径一致
+interface DailyVisitCountRow {
+  date: string
+  count: number | bigint
+}
+
+export async function aggregateVisitsPerDay(
+  since: Date | null
+): Promise<Array<{ date: string; count: number }>> {
+  const filter = since ? Prisma.sql`WHERE "visitedAt" >= ${since}` : Prisma.empty
+
+  const rows = dbProvider === "postgres"
+    ? await prisma.$queryRaw<DailyVisitCountRow[]>`
+        SELECT to_char(timezone(${Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"}::text, timezone('UTC', "visitedAt")), 'YYYY-MM-DD') AS date,
+               COUNT(*)::int AS count
+        FROM "Visit"
+        ${filter}
+        GROUP BY 1
+        ORDER BY 1
+      `
+    : await prisma.$queryRaw<DailyVisitCountRow[]>`
+        SELECT strftime('%Y-%m-%d', "visitedAt" / 1000, 'unixepoch', 'localtime') AS date,
+               COUNT(*) AS count
+        FROM "Visit"
+        ${filter}
+        GROUP BY 1
+        ORDER BY 1
+      `
+
+  // SQLite 的 COUNT 经原生查询返回 BigInt，必须转 Number，否则接口 JSON 序列化会抛错
+  return rows.map((row) => ({ date: row.date, count: Number(row.count) }))
+}
+
 // 访问频次按日分布（admin）
 export async function getVisitFrequency(days: number = 30) {
   const unauthorized = await requireAdmin()
@@ -148,43 +181,12 @@ export async function getVisitFrequency(days: number = 30) {
     // 插件守卫在 try 内；days=0 表示「全部数据」（前端"全部"选项）
     await assertPluginEnabled(PLUGIN_ID)
     const safeDays = clampInt(days, 0, 365, 30)
-    const visits = await prisma.visit.findMany({
-      where: safeDays > 0 ? {
-        visitedAt: {
-          gte: new Date(Date.now() - safeDays * 24 * 60 * 60 * 1000),
-        },
-      } : undefined,
-      select: {
-        visitedAt: true,
-      },
-      orderBy: {
-        visitedAt: 'asc',
-      },
-    })
-
-    // 按日期分组统计（本地时区日界，与 getTodayVisitStats 的"今日"口径一致：
-    // toISOString 的 UTC 日界会在非 UTC 服务器上把同一天的访问拆到两列）
-    const localDateKey = (date: Date) => {
-      const y = date.getFullYear()
-      const m = String(date.getMonth() + 1).padStart(2, '0')
-      const d = String(date.getDate()).padStart(2, '0')
-      return `${y}-${m}-${d}`
-    }
-    const visitsByDate = visits.reduce((acc, visit) => {
-      const dateKey = localDateKey(new Date(visit.visitedAt))
-      acc[dateKey] = (acc[dateKey] || 0) + 1
-      return acc
-    }, {} as Record<string, number>)
-
-    // 转换为数组格式
-    const frequencyData = Object.entries(visitsByDate).map(([date, count]) => ({
-      date,
-      count,
-    }))
+    const since =
+      safeDays > 0 ? new Date(Date.now() - safeDays * 24 * 60 * 60 * 1000) : null
 
     return {
       success: true,
-      data: frequencyData,
+      data: await aggregateVisitsPerDay(since),
     }
   } catch (error) {
     console.error("Error fetching visit frequency:", error)

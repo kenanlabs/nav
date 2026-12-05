@@ -40,8 +40,31 @@ export const defaultSettings: PublicSettings = {
   plugins: { builtinEnabledIds: [], uploaded: [] },
 }
 
+const NON_PUBLIC_SETTING_KEYS = new Set([
+  "id",
+  "aboutContent",
+  "enabledPlugins",
+  "pluginConfigs",
+  "customHeadCode",
+  "customBodyCode",
+])
+
+export function buildPublicSettings(
+  merged: Record<string, unknown>,
+  plugins: ClientPluginView
+): PublicSettings {
+  const publicFields = Object.fromEntries(
+    Object.entries(merged).filter(
+      ([key, value]) => value !== undefined && !NON_PUBLIC_SETTING_KEYS.has(key)
+    )
+  )
+  return { ...defaultSettings, ...publicFields, plugins } as PublicSettings
+}
+
 let cachedSettings: PublicSettings | null = null
 let cacheTimestamp = 0
+let cacheGeneration = 0
+let inflightRequest: Promise<PublicSettings> | null = null
 const CACHE_DURATION = 5 * 60 * 1000 // 5 minutes
 
 // 使客户端设置缓存失效：插件启停/上传/删除等会改变 plugins 视图的操作
@@ -49,14 +72,11 @@ const CACHE_DURATION = 5 * 60 * 1000 // 5 minutes
 export function invalidateSettingsCache() {
   cachedSettings = null
   cacheTimestamp = 0
+  cacheGeneration += 1
+  inflightRequest = null
 }
 
-export async function fetchPublicSettings(): Promise<PublicSettings> {
-  const now = Date.now()
-  if (cachedSettings && now - cacheTimestamp < CACHE_DURATION) {
-    return cachedSettings
-  }
-
+async function loadPublicSettings(generation: number): Promise<PublicSettings> {
   try {
     const res = await fetch("/api/settings", {
       cache: "no-cache",
@@ -67,8 +87,10 @@ export async function fetchPublicSettings(): Promise<PublicSettings> {
       const data = await res.json()
       if (data && typeof data === "object" && !data.error) {
         const merged: PublicSettings = { ...defaultSettings, ...data }
-        cachedSettings = merged
-        cacheTimestamp = now
+        if (generation === cacheGeneration) {
+          cachedSettings = merged
+          cacheTimestamp = Date.now()
+        }
         return merged
       }
     }
@@ -77,4 +99,19 @@ export async function fetchPublicSettings(): Promise<PublicSettings> {
   }
 
   return cachedSettings || defaultSettings
+}
+
+export function fetchPublicSettings(): Promise<PublicSettings> {
+  const now = Date.now()
+  if (cachedSettings && now - cacheTimestamp < CACHE_DURATION) {
+    return Promise.resolve(cachedSettings)
+  }
+
+  if (!inflightRequest) {
+    const generation = cacheGeneration
+    inflightRequest = loadPublicSettings(generation).finally(() => {
+      inflightRequest = null
+    })
+  }
+  return inflightRequest
 }

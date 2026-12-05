@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server"
 import { getDisplaySettings } from "@/lib/actions"
-import { defaultSettings } from "@/lib/client-settings"
+import { buildPublicSettings, defaultSettings } from "@/lib/client-settings"
 import { getClientPluginsView } from "@/lib/plugins/server"
 
 // 公开设置接口：展示项（标题/描述/Logo/Favicon）按当前请求的工作区覆盖后返回。
@@ -9,16 +9,9 @@ import { getClientPluginsView } from "@/lib/plugins/server"
 export async function GET() {
   try {
     const [merged, plugins] = await Promise.all([getDisplaySettings(), getClientPluginsView()])
-    const {
-      id,
-      aboutContent: _aboutContent,
-      enabledPlugins: _enabledPlugins,
-      pluginConfigs: _pluginConfigs,
-      customHeadCode: _customHeadCode,
-      customBodyCode: _customBodyCode,
-      ...publicSettings
-    } = merged as Record<string, unknown> & { id?: string }
-    return NextResponse.json({ ...defaultSettings, ...publicSettings, plugins })
+    return NextResponse.json(
+      buildPublicSettings(merged as Record<string, unknown>, plugins)
+    )
   } catch (error) {
     console.warn("Using default settings fallback:", error)
     return NextResponse.json(defaultSettings)

@@ -37,4 +37,36 @@ export async function register() {
         "——Serverless 平台（Vercel / Cloudflare Workers）无持久文件系统，请配置 POSTGRES_URL 使用外部数据库。"
     )
   }
+
+  // 服务起来后让前台页面缓存整体失效一次：带语言段的首页与关于页是构建期预渲染的，
+  // 构建环境的数据库内容不代表运行环境（镜像内的示例数据），必须用运行时数据重新生成。
+  // 页面缓存只能在请求上下文里失效，所以等服务开始监听后回环调用同进程的内部接口。
+  // 这里不能 import 依赖 node 内置模块的项目代码（instrumentation 会被编译进 edge bundle），
+  // 令牌的初始化方式与 lib/revalidate.ts 保持一致
+  if (process.env.VERCEL || process.env.CF_PAGES) return
+  process.env.__NA_INTERNAL_TOKEN ||= globalThis.crypto.randomUUID()
+  void revalidateOnceServerIsListening()
+}
+
+const INTERNAL_TOKEN_ENV_NAME = "__NA_INTERNAL_TOKEN"
+const STARTUP_POLL_INTERVAL_MS = 100
+const STARTUP_POLL_ATTEMPTS = 200
+
+async function revalidateOnceServerIsListening(): Promise<void> {
+  const port = process.env.PORT || "3000"
+  const token = process.env[INTERNAL_TOKEN_ENV_NAME]
+  for (let attempt = 0; attempt < STARTUP_POLL_ATTEMPTS; attempt++) {
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/api/internal/revalidate`, {
+        headers: { "x-internal-token": token ?? "" },
+        signal: AbortSignal.timeout(2000),
+        cache: "no-store",
+      })
+      // 服务已响应即结束：成功，或令牌不匹配（说明已有别处完成失效）都不必重试
+      if (res.ok || res.status === 401) return
+    } catch {
+      // 尚未开始监听，稍后重试
+    }
+    await new Promise((resolve) => setTimeout(resolve, STARTUP_POLL_INTERVAL_MS))
+  }
 }
